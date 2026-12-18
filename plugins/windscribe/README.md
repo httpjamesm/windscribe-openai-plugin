@@ -12,9 +12,13 @@ All JavaScript runtime dependencies are bundled in `server/dist/server.cjs`; use
 
 Windows: launch the MCP server in the signed-in user's session using the host's approved local execution mechanism. A restricted sandbox may prevent communication with the app even when it is running, and may trigger an InstallHelper access dialog. The server does not elevate privileges, change permissions, or launch InstallHelper directly. Restarting or reinstalling Windscribe is not the default response to a timeout.
 
+## Mac status in ChatGPT Work
+
+If the thread lacks MCP tools, the skill can use [Computer Use](https://learn.chatgpt.com/docs/computer-use) with your approval to read the running Windscribe window. The window image processed by ChatGPT may include your IP address and network name. The skill reports the visible connection and firewall indicators and leaves the controls alone. It cannot independently verify tunnel health from the window. Mac connection and firewall changes still require MCP.
+
 ## Standalone command fallback
 
-On macOS, only `--call get_status '{}'` is available through the standalone fallback. It reads the running app's user-owned Unix socket with a three-second deadline. It never starts the CLI or app. No other one-shot action is allowed on macOS. The protocol is internal to Windscribe and was tested live with 2.25.8 and with a 2.24.6 fixture. A missing or inaccessible socket returns APP_ACCESS.
+On macOS, only `--call get_status '{}'` is available through the standalone fallback. It reads the running app's user-owned Unix socket with a three-second deadline. It never starts the CLI or app. No other one-shot action is allowed on macOS. The protocol is internal to Windscribe and was tested live with 2.25.8 and with a 2.24.6 fixture. A missing or inaccessible socket returns APP_ACCESS. A sandbox can refuse a connection even when the app is running. The skill reports the diagnostic fields on failure without retrying through another method.
 
 On Windows and Linux, when a local desktop thread lacks Windscribe MCP tools, the standalone package can use the bundled executable with host-approved local command access. The portable Node package does not contain this executable. The skill never installs a helper or runs raw Windscribe commands. A blocked or failed MCP operation must not be retried through the command interface.
 
