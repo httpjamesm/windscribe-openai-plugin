@@ -53,9 +53,18 @@ test('Mac status sends only GetState, handles split frames and missing sockets',
     });
   });
   try {
-    assert.equal((await readStateSocket(path, signal)).error.code, 'APP_ACCESS');
+    const missing = await readStateSocket(path, signal);
+    assert.equal(missing.error.code, 'APP_ACCESS');
+    assert.equal(missing.diagnostics.stage, 'socket lookup');
+    assert.equal(missing.diagnostics.reason, 'ENOENT');
+    assert.equal(missing.diagnostics.bytesReceived, 0);
+    assert.equal(JSON.stringify(missing).includes(dir), false);
     server.listen(path);
     await once(server, 'listening');
+    await chmod(path, 0o777);
+    const unsafe = await readStateSocket(path, signal);
+    assert.equal(unsafe.diagnostics.socketMode, '777');
+    assert.equal(unsafe.diagnostics.reason, 'unsafe ownership or permissions');
     await chmod(path, 0o700);
     assert.equal((await readStateSocket(path, signal)).status?.location, 'München');
   } finally {

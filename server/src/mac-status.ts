@@ -97,17 +97,43 @@ export async function macStatus(signal: AbortSignal): Promise<ToolResult> {
 
 export async function readStateSocket(path: string, signal: AbortSignal): Promise<ToolResult> {
   const action = 'get_status';
-  const unavailable = { ok: false, action, error: { code: 'APP_ACCESS',
-    message: 'Cannot reach the running Windscribe app from this session. No app was launched.' } };
+  const started = performance.now();
+  let stage = 'socket lookup';
+  let socketMode: string | null = null;
+  let ownerMatches: boolean | null = null;
+  let bytesReceived = 0;
+  // Never include the OS error message, actual home path, or reply bytes.
+  function failure(reason: string, error?: unknown, code = 'APP_ACCESS'): ToolResult {
+    const system = error instanceof Error ? error as NodeJS.ErrnoException : undefined;
+    const diagnostics = {
+      transport: 'mac-status-v1', platform: process.platform, arch: process.arch,
+      runtime: process.versions.bun ? 'bun-' + process.versions.bun : 'node-' + process.versions.node,
+      stage, reason, errno: typeof system?.errno === 'number' ? system.errno : null,
+      syscall: ['lstat', 'connect', 'read', 'write'].includes(system?.syscall ?? '') ? system?.syscall : null,
+      socketMode, ownerMatches, bytesReceived, elapsedMs: Math.round(performance.now() - started)
+    };
+    return { ok: false, action, error: { code,
+      message: `Windscribe status failed (${stage}: ${reason}). No app was launched.` }, diagnostics };
+  }
+  function systemFailure(error: unknown) {
+    const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+    return failure(typeof code === 'string' && /^(EPERM|EACCES|ENOENT|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTDIR|ENAMETOOLONG|EPIPE|ENOBUFS|EMFILE|EAGAIN)$/.test(code)
+      ? code : 'unavailable', error);
+  }
   try {
+    if (signal.aborted) return failure('cancelled');
     const stat = await lstat(path);
-    if (!stat.isSocket() || stat.uid !== process.getuid?.() || (stat.mode & 0o077) || signal.aborted)
-      return unavailable;
+    socketMode = (stat.mode & 0o777).toString(8);
+    ownerMatches = stat.uid === process.getuid?.();
+    if (!stat.isSocket()) return failure('not a socket');
+    if (!ownerMatches || (stat.mode & 0o077)) return failure('unsafe ownership or permissions');
+    if (signal.aborted) return failure('cancelled');
+    stage = 'socket connect';
     return await new Promise<ToolResult>((resolve) => {
       const socket = createConnection({ path });
       let finished = false;
-      const stop = () => finish(unavailable);
-      const timer = setTimeout(stop, 3000);
+      const stop = () => finish(failure('cancelled'));
+      const timer = setTimeout(() => finish(failure('timeout')), 3000);
       function finish(result: ToolResult) {
         if (finished) return;
         finished = true;
@@ -117,9 +143,10 @@ export async function readStateSocket(path: string, signal: AbortSignal): Promis
         resolve(result);
       }
       signal.addEventListener('abort', stop, { once: true });
-      socket.once('error', stop);
-      socket.once('close', stop);
+      socket.once('error', error => finish(systemFailure(error)));
+      socket.once('close', () => finish(failure('closed early')));
       socket.once('connect', () => {
+        stage = 'socket response';
         const header = Buffer.alloc(8);
         header.writeUInt32LE(requestId.length, 4);
         socket.write(Buffer.concat([header, requestId]));
@@ -128,6 +155,7 @@ export async function readStateSocket(path: string, signal: AbortSignal): Promis
       let used = 0;
       socket.on('data', (part: Buffer) => {
         try {
+          bytesReceived += part.length;
           if (used + part.length > limit) throw new Error();
           used += part.copy(frame, used);
           if (used < 8) return;
@@ -135,13 +163,13 @@ export async function readStateSocket(path: string, signal: AbortSignal): Promis
           if (frame.readUInt32LE(4) !== responseId.length || end > limit) throw new Error();
           if (used < end) return;
           if (!frame.subarray(8, 8 + responseId.length).equals(responseId)) throw new Error();
+          stage = 'decode state';
           const status = decodeStatus(frame.subarray(8 + responseId.length, end));
           finish({ ok: true, action, status });
         } catch {
-          finish({ ok: false, action, error: { code: 'UNRECOGNIZED_OUTPUT',
-            message: 'Unsupported Windscribe status response. No app was launched.' } });
+          finish(failure('unsupported frame or state layout', undefined, 'UNRECOGNIZED_OUTPUT'));
         }
       });
     });
-  } catch { return unavailable; }
+  } catch (error) { return systemFailure(error); }
 }

@@ -18,7 +18,15 @@ export const locationsSchema = z.object({ kind: z.enum(['all', 'favorites', 'sta
 export const emptySchema = z.object({}).strict();
 
 export type Status = z.infer<typeof statusSchema>;
-export type ToolResult = z.infer<typeof resultSchema>;
+// One-shot diagnostics are not part of the MCP response schema.
+export type ToolResult = z.infer<typeof resultSchema> & {
+  diagnostics?: {
+    transport: string; platform: string; arch: string; runtime: string;
+    stage: string; reason: string; errno: number | null; syscall?: string | null;
+    socketMode: string | null; ownerMatches: boolean | null;
+    bytesReceived: number; elapsedMs: number;
+  };
+};
 
 export function parseStatus(text: string): Status {
   const get = (key: string) => text.split(/\r?\n/).map(l => l.replace(/^\*/, '')).find(l => l.toLowerCase().startsWith(key.toLowerCase() + ':'))?.slice(key.length + 1).trim();
