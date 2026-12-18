@@ -29,32 +29,49 @@ export type ToolResult = z.infer<typeof resultSchema> & {
 };
 
 export function parseStatus(text: string): Status {
-  const get = (key: string) => text.split(/\r?\n/).map(l => l.replace(/^\*/, '')).find(l => l.toLowerCase().startsWith(key.toLowerCase() + ':'))?.slice(key.length + 1).trim();
-  const login = get('Login state'), firewall = get('Firewall state'), connection = get('Connect state'), protocol = get('Protocol');
-  const interference = /\[Network interference\]/i.test(connection || '');
-  const pending = /^\*\s*Connected/i.test(connection || '') || /^\*Connect state:\s*Connected/im.test(text);
-  const value = (connection || '').replace(/^\*\s*/, '');
+  // 2.25.8 prints aligned, shorter labels and uses suffixes for tunnel checks.
+  // Read whole fields only. Never forward a login/connection error or the raw status.
+  const lines = text.split(/\r?\n/).map(line => line.replace(/^\*/, ''));
+  const get = (key: string) => lines.find(line => line.toLowerCase().startsWith(key + ':'))?.slice(key.length + 1).trim();
+  const login = get('login') ?? get('login state');
+  const firewall = get('firewall') ?? get('firewall state');
+  const internet = (get('internet') ?? get('internet connectivity'))?.toLowerCase();
+  const connection = get('connection') ?? get('connect state') ?? '';
+  const interference = /(?:\[Network interference\]|\(network interference detected\))$/i;
+  const checking = /\(checking the connection\)$/i;
+  const pending = checking.test(connection) || connection.startsWith('*') || /^\*(?:Connect state|Connection):/im.test(text);
+  const value = connection.replace(/^\*\s*/, '').replace(interference, '').replace(checking, '').trim();
+  const connected = value.match(/^Connected(?:(?:\s*:\s*|\s+to\s+)(.+))?$/i);
   let state: Status['connection'] = 'unknown';
-  const internet = get('Internet connectivity')?.toLowerCase();
   if (/^Disconnected\b/i.test(value)) state = 'disconnected';
   else if (/^Disconnecting\b/i.test(value)) state = 'disconnecting';
   else if (/^Connecting\b/i.test(value)) state = 'connecting';
-  else if (/^Connected\b/i.test(value)) state = 'connected';
-  const match = protocol?.match(/^([\w -]+):(\d+)$/);
+  else if (connected) state = 'connected';
+  const match = get('protocol')?.match(/^([\w -]+):(\d+)$/);
+  const loggedIn = /^Logged in$/i.test(login || '') ? true : /^Logged out$|^Not logged in$/i.test(login || '') ? false : null;
+  const firewallState = /^Always On$/i.test(firewall || '') ? 'always_on' : /^On$/i.test(firewall || '') ? 'on' : /^Off$/i.test(firewall || '') ? 'off' : 'unknown';
+  let validation: Status['validation'] = 'unknown';
+  if (connected) {
+    if (interference.test(connection)) validation = 'interference';
+    else if (pending) validation = 'pending';
+    else if (!/[)\]]$/.test(value)) validation = 'passed';
+  }
   const warnings = [];
-  if (interference) warnings.push('Windscribe tunnel validation reports network interference.');
-  if (pending) warnings.push('Windscribe tunnel validation is pending.');
-  if (!login || !firewall || state === 'unknown' && !/^Logged out$/i.test(login || '')) warnings.push('Some status fields are unavailable or unrecognized; CLI language/version may differ.');
+  if (validation === 'interference') warnings.push('Windscribe tunnel validation reports network interference.');
+  if (validation === 'pending') warnings.push('Windscribe tunnel validation is pending.');
+  if (/^Disconnected due to reaching WireGuard key limit\b/i.test(value)) warnings.push('Windscribe reached the WireGuard key limit.');
+  if (loggedIn === null || firewallState === 'unknown' || (state === 'unknown' && loggedIn) || (connected && validation === 'unknown'))
+    warnings.push('Some status fields are unavailable or unrecognized; CLI language/version may differ.');
   return {
     internet: internet === 'available' || internet === 'unavailable' ? internet : 'unknown',
-    updateAvailableVersion: get('Update available') || null,
-    loggedIn: /^Logged in$/i.test(login || '') ? true : /^Logged out$|^Not logged in$/i.test(login || '') ? false : null,
-    firewall: /^Always On$/i.test(firewall || '') ? 'always_on' : /^On$/i.test(firewall || '') ? 'on' : /^Off$/i.test(firewall || '') ? 'off' : 'unknown',
+    updateAvailableVersion: get('update')?.match(/^(.+?)\s+available$/i)?.[1] || get('update available') || null,
+    loggedIn,
+    firewall: firewallState,
     connection: state,
-    location: state === 'connected' ? (value.match(/^Connected\s*:\s*(.*?)(?:\s*\[Network interference\])?$/i)?.[1]?.trim() || null) : null,
+    location: connected?.[1]?.trim() || null,
     protocol: match?.[1]?.trim() || null,
     port: match ? Number(match[2]) : null,
-    validation: interference ? 'interference' : pending ? 'pending' : state === 'connected' ? 'passed' : 'unknown',
+    validation,
     warnings
   };
 }
@@ -140,7 +157,7 @@ export class WindscribeService {
       const output = (await run(args)).trim();
       if (!output) return { ok: true, action, locations: [], uiRequired: true, message: 'The desktop CLI may have opened the location picker. Empty output is not an empty server list; check Windscribe.' };
       // Best/static rows have two columns; regular rows have three. Keep IP suffixes.
-      const locations = output.split(/\r?\n/).map(l => l.trim()).filter(l => /^[^\r\n]+ - [^\r\n]+$/.test(l) && !l.startsWith('(Device name:'));
+      const locations = output.split(/\r?\n/).map(l => l.trim()).filter(l => /^[^\r\n]+ - [^\r\n]+$/.test(l) && !/^\(?Device name:/i.test(l));
       if (!locations.length) throw new CliError('UNRECOGNIZED_OUTPUT', 'Location output is not in the documented format; inspect the Windscribe picker.');
       return { ok: true, action, locations, uiRequired: false };
     }
@@ -176,12 +193,19 @@ export class WindscribeService {
     await run(args);
     const deadline = Date.now() + this.verifyMs;
     let status;
+    // A non-blocking connect can acknowledge a switch before the old tunnel
+    // starts disconnecting. An identical snapshot cannot verify the switch.
+    let awaitingSwitch = action === 'connect' && before.connection === 'connected';
     do {
       if (signal.aborted) throw new CliError('CANCELLED', 'Verification cancelled; the VPN change may still be in progress.');
       status = await this.status(signal);
+      if (status.connection !== 'unknown' && (status.connection !== 'connected' ||
+          status.validation === 'pending' || (status.location && status.location !== before.location) ||
+          (status.protocol && status.protocol !== before.protocol) || (status.port && status.port !== before.port)))
+        awaitingSwitch = false;
       if (action === 'connect' && status.validation === 'interference') break;
       const matches = action === 'set_firewall' ? status.firewall === desired || desired === 'on' && status.firewall === 'always_on'
-        : status.connection === desired && (action !== 'connect' || status.validation === 'passed');
+        : status.connection === desired && (action !== 'connect' || (!awaitingSwitch && status.validation === 'passed'));
       if (matches) {
         if (selection?.protocol && normalizedProtocol(status.protocol) !== selection.protocol)
           return { ok: false, action, status, verified: false, error: { code: 'PROTOCOL_MISMATCH', message: 'Connected, but the requested protocol could not be verified. No alternate connection attempted.' } };

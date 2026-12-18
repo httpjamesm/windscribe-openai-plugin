@@ -27,12 +27,15 @@ export const featureTools = [
 const definitions = new Map<string, typeof featureTools[number]>(featureTools.map(tool => [tool[0], tool]));
 
 export function parseIp(text: string) {
-  const match = text.match(/^(Public IP|VPN IP):\s*(\S+)\s*$/im);
-  if (!match || !isIP(match[2])) throw new CliError('IP_UNAVAILABLE', 'Windscribe did not report a valid public/VPN IP. No external lookup was made.');
-  return { ip: match[2], ipKind: match[1].toLowerCase().startsWith('vpn') ? 'vpn' : 'public' } as const;
+  const current = text.match(/^IP:[ \t]+(\S+)[ \t]+\((VPN|public)\)[ \t]*$/im);
+  const legacy = text.match(/^(Public|VPN) IP:[ \t]*(\S+)[ \t]*$/im);
+  const ip = current?.[1] ?? legacy?.[2];
+  const label = current?.[2] ?? legacy?.[1];
+  if (!ip || !label || !isIP(ip)) throw new CliError('IP_UNAVAILABLE', 'Windscribe did not report a valid public/VPN IP. No external lookup was made.');
+  return { ip, ipKind: label.toLowerCase() === 'vpn' ? 'vpn' : 'public' } as const;
 }
 export function parseUsage(text: string) {
-  const match = text.match(/^Data usage:\s*([^\r\n/]{1,80})\s*\/\s*([^\r\n]{1,80})$/im);
+  const match = text.match(/^Data usage:[ \t]*([^\r\n/]{1,80})\/[ \t]*([^\r\n]{1,80})$/im);
   if (!match) throw new CliError('USAGE_UNAVAILABLE', 'Windscribe did not report a recognizable data allowance. Check login and app language.');
   return { used: match[1].trim(), total: match[2].trim() };
 }
@@ -88,7 +91,8 @@ export async function handleFeature(service: WindscribeService, action: string, 
   if (action === 'get_cli_info') return { ok: true, action, cli: parseCliInfo(await run(['--help'])) };
   if (action === 'list_amneziawg_presets') {
     await requireCapability(service, 'amneziawg', signal);
-    const presets = (await run(['amneziawg'])).trim().split(/\r?\n/).filter(Boolean);
+    // Newer CLIs append a separate paragraph of usage instructions.
+    const presets = (await run(['amneziawg'])).split(/\r?\n\r?\n/, 1)[0].trim().split(/\r?\n/).filter(Boolean);
     if (!presets.length) throw new CliError('UNRECOGNIZED_OUTPUT', 'No AmneziaWG presets were returned.');
     return { ok: true, action, presets };
   }
