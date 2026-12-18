@@ -46,16 +46,16 @@ def standalone(stage, server, inventory):
         manifest = json.loads(path.read_text())
         manifest['mcpServers']['windscribe'].update(command='${PLUGIN_ROOT}/' + binary, args=[])
         path.write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
-    for name in ('plugin.json', '.codex-plugin/plugin.json', 'README.md', 'skills/windscribe/SKILL.md'):
+    for name in ('plugin.json', '.codex-plugin/plugin.json', 'README.md'):
         path = stage / name
         body = path.read_text(encoding='utf-8')
-        body = body.replace('Requires Node.js 22+,', f'Built for {target}. Requires')
+        body = body.replace('The MCP server requires Node.js 22+,',
+                            f'The {target} MCP server embeds Bun and requires')
         body = body.replace('Windows test machine, install the submitted package and Node.js 22+',
                             f'{target} test machine, install the submitted package')
         body = body.replace("Node.js 22 or later on the host's PATH. Node itself is not bundled.",
                             f'A {target} host. Bun {version} is embedded in the server.')
         body = body.replace('server/dist/server.cjs', binary)
-        body = body.replace('Node.js 22+ availability', 'the bundled executable permissions and platform')
         require('Node.js 22' not in body, f'Stale runtime requirement in {name}')
         path.write_text(body, encoding='utf-8')
     return target, binary
@@ -123,6 +123,13 @@ def main():
         require(len(image) <= 5 * 1024 * 1024, 'Icon exceeds 5 MiB')
     skill = plugin / 'skills/windscribe/SKILL.md'
     require(skill.is_file(), 'Missing skill')
+    guides = ('commands.md', 'connection.md', 'desktop.md', 'locations.md', 'troubleshooting.md')
+    linked = set(re.findall(r'\]\((references/[^)]+)\)', skill.read_text(encoding='utf-8')))
+    require(linked == {f'references/{name}' for name in guides}, 'Skill links differ from packaged guides')
+    for guide in guides:
+        path = skill.parent / 'references' / guide
+        require(path.is_file() and path.resolve().is_relative_to(skill.parent.resolve())
+                and path.read_text(encoding='utf-8').strip(), f'Invalid skill guide: {guide}')
     mcp = json.loads((plugin / 'mcp.json').read_text(encoding='utf-8'))
     legacy_mcp = json.loads((plugin / '.mcp.json').read_text(encoding='utf-8'))
     require(mcp['$schema'] == 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json', 'MCP schema missing')
@@ -149,6 +156,7 @@ def main():
     inventory = ['plugin.json', '.codex-plugin/plugin.json', 'mcp.json', '.mcp.json',
                  'README.md', 'LICENSE', 'assets/logo.png', 'skills/windscribe/SKILL.md',
                  'skills/windscribe/agents/openai.yaml']
+    inventory.extend(f'skills/windscribe/references/{name}' for name in guides)
     destination = root / 'dist'
     destination.mkdir(exist_ok=True)
     version = portable['version']

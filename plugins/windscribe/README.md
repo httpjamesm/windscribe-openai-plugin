@@ -1,8 +1,8 @@
 # Windscribe
 
-Official Windscribe desktop plugin, version 0.3.2. A local stdio MCP server controls the installed Windscribe CLI. The host launches the server; no listening TCP port, hosted service, or OpenAI API key is required.
+Windscribe desktop plugin, version 0.4.0. Use the [desktop skill](skills/windscribe/SKILL.md) with local MCP tools or approved Computer Use. The bundled MCP server communicates over stdio with the host. It requires no hosted service, listening TCP port or OpenAI API key.
 
-## Requirements
+## MCP requirements
 
 - Node.js 22 or later on the host's PATH. Node itself is not bundled.
 - Windscribe with the modern `windscribe-cli` executable, signed in through Windscribe. The legacy Linux `windscribe` CLI is not supported.
@@ -12,9 +12,11 @@ All JavaScript runtime dependencies are bundled in `server/dist/server.cjs`; use
 
 Windows: launch the MCP server in the signed-in user's session using the host's approved local execution mechanism. A restricted sandbox may prevent communication with the app even when it is running, and may trigger an InstallHelper access dialog. The server does not elevate privileges, change permissions, or launch InstallHelper directly. Restarting or reinstalling Windscribe is not the default response to a timeout.
 
-## Mac status in ChatGPT Work
+## ChatGPT Work and desktop controls
 
-If the thread lacks MCP tools, the skill can use [Computer Use](https://learn.chatgpt.com/docs/computer-use) with your approval to read the running Windscribe window. The window image processed by ChatGPT may include your IP address and network name. The skill reports the visible connection and firewall indicators and leaves the controls alone. It cannot independently verify tunnel health from the window. Mac connection and firewall changes still require MCP.
+If a tool is absent or a feature is only available in the app, the skill can use [Computer Use](https://learn.chatgpt.com/docs/computer-use) on your local Windscribe window. This requires desktop access in your current session. App controls support connection changes as well as inspection. The host may ask you to confirm the specific VPN change before it takes effect. The skill uses your stated destination and current preferences, chooses an eligible endpoint when needed, and checks the resulting state.
+
+You can ask it to list locations, switch regions, save a city, review split tunneling, change a network preference, check DNS, manage R.O.B.E.R.T. filters or customize the app. Actual options depend on your app version, platform, account and host permissions. R.O.B.E.R.T. filters apply across devices. The host may process window images including IP addresses, network names and account details. A visible ON badge alone cannot independently verify tunnel health.
 
 ## Standalone command fallback
 
@@ -71,6 +73,6 @@ This package supports local desktop installation. Public-directory approval is s
 
 ## CLI coverage and boundaries
 
-The 17 tools cover supported VPN workflows from the installed Windows 2.25.2 CLI, plus capability-gated AmneziaWG and Linux headless commands documented upstream. Raw log transmission is excluded because logs can contain internal VPN credentials. Interactive login is intentionally performed in Windscribe or the user's own terminal; credentials never become MCP arguments. Disabling TLS validation, arbitrary file edits, and GUI-only preferences are not exposed. Billing, ROBERT, port forwarding and other web-only account controls remain in Windscribe's account dashboard.
+The 17 MCP tools recognize English CLI status output from 2.25.2 and 2.25.8, with capability checks for AmneziaWG and Linux headless commands. Desktop preferences use the app itself. Sign in privately through Windscribe. The skill excludes raw diagnostic logs, disabling certificate validation, billing, browser extensions and web-only actions such as port forwarding and editing individual R.O.B.E.R.T. rules.
 
 `get_status.updateAvailableVersion` is the version reported by the app, or null if none was reported. It does not trigger installation or guarantee a fresh update check. `logout` preserves on/off state by explicitly passing the appropriate CLI argument, rather than using the CLI's firewall-off default. IP rotation/favorites require an eligible plan. Optional commands return an unsupported error if their help entry is absent; Linux-only commands also require Linux.
