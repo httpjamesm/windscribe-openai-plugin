@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { createServer } from '../src/server.mjs';
-import { WindscribeService } from '../src/service.mjs';
-import { SerialExecutor } from '../src/cli.mjs';
+import { createServer } from '../src/server.ts';
+import { WindscribeService } from '../src/service.ts';
+import { SerialExecutor } from '../src/cli.ts';
 
 test('MCP initialize/list/call yields seventeen annotated, schema-validated tools', async () => {
   const calls = [];

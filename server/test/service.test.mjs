@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { WindscribeService, parseStatus, parsePorts } from '../src/service.mjs';
-import { SerialExecutor, CliError } from '../src/cli.mjs';
+import { WindscribeService, parseStatus, parsePorts } from '../src/service.ts';
+import { SerialExecutor, CliError } from '../src/cli.ts';
 
 const disconnected = 'Internet connectivity: available\nLogin state: Logged in\nFirewall state: Off\nConnect state: Disconnected\nPublic IP: 192.0.2.10\nData usage: SECRET';
 const connected = 'Internet connectivity: available\nLogin state: Logged in\nFirewall state: Off\nConnect state: Connected: Toronto\nProtocol: WireGuard:443';

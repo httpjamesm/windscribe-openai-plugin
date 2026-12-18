@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { setTimeout as delay } from 'node:timers/promises';
-import { CliError, SerialExecutor, WindscribeCli } from './cli.mjs';
-import { handleFeature } from './features.mjs';
+import { CliError, SerialExecutor, WindscribeCli } from './cli.ts';
+import { handleFeature } from './features.ts';
 
 export const protocolSchema = z.enum(['wireguard', 'ikev2', 'udp', 'tcp', 'stealth', 'wstunnel']);
 export const connectSchema = z.object({
@@ -17,13 +17,17 @@ export const firewallSchema = z.object({ enabled: z.boolean() }).strict();
 export const locationsSchema = z.object({ kind: z.enum(['all', 'favorites', 'static']).default('all') }).strict();
 export const emptySchema = z.object({}).strict();
 
-export function parseStatus(text) {
-  const get = key => text.split(/\r?\n/).map(l => l.replace(/^\*/, '')).find(l => l.toLowerCase().startsWith(key.toLowerCase() + ':'))?.slice(key.length + 1).trim();
+export type Status = z.infer<typeof statusSchema>;
+export type ToolResult = z.infer<typeof resultSchema>;
+
+export function parseStatus(text: string): Status {
+  const get = (key: string) => text.split(/\r?\n/).map(l => l.replace(/^\*/, '')).find(l => l.toLowerCase().startsWith(key.toLowerCase() + ':'))?.slice(key.length + 1).trim();
   const login = get('Login state'), firewall = get('Firewall state'), connection = get('Connect state'), protocol = get('Protocol');
   const interference = /\[Network interference\]/i.test(connection || '');
   const pending = /^\*\s*Connected/i.test(connection || '') || /^\*Connect state:\s*Connected/im.test(text);
   const value = (connection || '').replace(/^\*\s*/, '');
-  let state = 'unknown';
+  let state: Status['connection'] = 'unknown';
+  const internet = get('Internet connectivity')?.toLowerCase();
   if (/^Disconnected\b/i.test(value)) state = 'disconnected';
   else if (/^Disconnecting\b/i.test(value)) state = 'disconnecting';
   else if (/^Connecting\b/i.test(value)) state = 'connecting';
@@ -34,7 +38,7 @@ export function parseStatus(text) {
   if (pending) warnings.push('Windscribe tunnel validation is pending.');
   if (!login || !firewall || state === 'unknown' && !/^Logged out$/i.test(login || '')) warnings.push('Some status fields are unavailable or unrecognized; CLI language/version may differ.');
   return {
-    internet: ['available', 'unavailable'].includes(get('Internet connectivity')?.toLowerCase()) ? get('Internet connectivity').toLowerCase() : 'unknown',
+    internet: internet === 'available' || internet === 'unavailable' ? internet : 'unknown',
     updateAvailableVersion: get('Update available') || null,
     loggedIn: /^Logged in$/i.test(login || '') ? true : /^Logged out$|^Not logged in$/i.test(login || '') ? false : null,
     firewall: /^Always On$/i.test(firewall || '') ? 'always_on' : /^On$/i.test(firewall || '') ? 'on' : /^Off$/i.test(firewall || '') ? 'off' : 'unknown',
@@ -47,7 +51,7 @@ export function parseStatus(text) {
   };
 }
 
-export function parsePorts(text) {
+export function parsePorts(text: string) {
   const cleaned = text.trim();
   if (!/^\d+(?:\s*,\s*\d+)*$/.test(cleaned)) throw new CliError('UNRECOGNIZED_OUTPUT', 'Cannot recognize the CLI port list; no port was selected.');
   const ports = [...new Set(cleaned.split(',').map(Number))];
@@ -76,28 +80,40 @@ export const resultSchema = z.object({
   error: z.object({ code: z.string(), message: z.string() }).optional()
 });
 
-const normalizedProtocol = p => ({ wireguard: 'wireguard', ikev2: 'ikev2', udp: 'udp', tcp: 'tcp', stealth: 'stealth', wstunnel: 'wstunnel', openvpnudp: 'udp', openvpntcp: 'tcp' })[(p || '').toLowerCase().replace(/[^a-z0-9]/g, '')];
+const protocols: Record<string, string> = { wireguard: 'wireguard', ikev2: 'ikev2', udp: 'udp', tcp: 'tcp', stealth: 'stealth', wstunnel: 'wstunnel', openvpnudp: 'udp', openvpntcp: 'tcp' };
+const normalizedProtocol = (p: string | null) => protocols[(p || '').toLowerCase().replace(/[^a-z0-9]/g, '')];
 
 export class WindscribeService {
-  constructor({ cli = new WindscribeCli(), executor = new SerialExecutor(), pollMs = 1000, verifyMs = 20000, platform = process.platform } = {}) {
-    Object.assign(this, { cli, executor, pollMs, verifyMs, platform, parseStatus });
+  readonly cli: Pick<WindscribeCli, 'run'>;
+  readonly executor: SerialExecutor;
+  readonly pollMs: number;
+  readonly verifyMs: number;
+  readonly platform: NodeJS.Platform;
+  readonly parseStatus = parseStatus;
+
+  constructor({ cli = new WindscribeCli(), executor = new SerialExecutor(), pollMs = 1000, verifyMs = 20000, platform = process.platform }: Partial<Pick<WindscribeService, "cli" | "executor" | "pollMs" | "verifyMs" | "platform">> = {}) {
+    this.cli = cli;
+    this.executor = executor;
+    this.pollMs = pollMs;
+    this.verifyMs = verifyMs;
+    this.platform = platform;
   }
-  async status(signal) { return parseStatus(await this.cli.run(['status'], signal)); }
-  async call(action, input, signal) {
+  async status(signal: AbortSignal) { return parseStatus(await this.cli.run(['status'], signal)); }
+  async call(action: string, input: unknown, signal?: AbortSignal): Promise<ToolResult> {
     try {
       return await this.executor.run(inner => this.perform(action, input, inner), signal);
     } catch (e) {
       const error = e instanceof z.ZodError ? { code: 'INVALID_ARGUMENT', message: 'Arguments failed validation; no command was run.' }
         : e instanceof CliError ? { code: e.code, message: e.message }
-          : e?.name === 'AbortError' ? { code: 'CANCELLED', message: 'Request cancelled. A submitted change may still be in progress; check status.' }
+          : e instanceof Error && e.name === 'AbortError' ? { code: 'CANCELLED', message: 'Request cancelled. A submitted change may still be in progress; check status.' }
           : { code: 'INTERNAL_ERROR', message: 'The operation could not complete. Check status before retrying a change.' };
       return { ok: false, action, error };
     }
   }
-  async perform(action, input, signal) {
+  private async perform(action: string, input: unknown, signal: AbortSignal): Promise<ToolResult> {
     const featureResult = await handleFeature(this, action, input, signal);
     if (featureResult !== undefined) return featureResult;
-    const run = args => this.cli.run(args, signal);
+    const run = (args: string[]) => this.cli.run(args, signal);
     if (action === 'get_status') {
       emptySchema.parse(input);
       const status = await this.status(signal);
@@ -124,7 +140,7 @@ export class WindscribeService {
     if (action === 'connect') {
       selection = connectSchema.parse(input);
       this.checkPlatform(selection.protocol);
-      if (selection.port) {
+      if (selection.port && selection.protocol) {
         const ports = parsePorts(await run(['ports', selection.protocol]));
         if (!ports.includes(selection.port)) throw new CliError('INVALID_PORT', 'Requested port is not supported for this protocol; no connection change was made.');
       }
@@ -159,11 +175,11 @@ export class WindscribeService {
       const matches = action === 'set_firewall' ? status.firewall === desired || desired === 'on' && status.firewall === 'always_on'
         : status.connection === desired && (action !== 'connect' || status.validation === 'passed');
       if (matches) {
-        if (action === 'connect' && selection.protocol && normalizedProtocol(status.protocol) !== selection.protocol)
+        if (selection?.protocol && normalizedProtocol(status.protocol) !== selection.protocol)
           return { ok: false, action, status, verified: false, error: { code: 'PROTOCOL_MISMATCH', message: 'Connected, but the requested protocol could not be verified. No alternate connection attempted.' } };
-        if (action === 'connect' && selection.port && status.port !== selection.port)
+        if (selection?.port && status.port !== selection.port)
           return { ok: false, action, status, verified: false, error: { code: 'PORT_MISMATCH', message: 'Connected, but the actual port differs from the requested port.' } };
-        if (action === 'disconnect' && before.firewall !== 'unknown' && status.firewall !== before.firewall)
+        if (action === 'disconnect' && status.firewall !== before.firewall)
           return { ok: false, action, status, verified: false, error: { code: 'FIREWALL_CHANGED', message: 'Disconnected, but Windscribe changed the firewall state. No firewall command was issued.' } };
         return { ok: true, action, status, verified: true,
           ...(selection ? { requestedLocation: selection.mode === 'last' ? 'last' : selection.location, message: 'Connection and requested protocol/port verified. The observed location is reported separately; CLI aliases, static IPs and best/last selection prevent exact destination verification.' } : {}) };
@@ -176,7 +192,7 @@ export class WindscribeService {
       message: 'The requested state was not verified. The change may still be in progress; check status before retrying. No rollback was attempted.'
     } };
   }
-  checkPlatform(protocol) {
+  checkPlatform(protocol?: string) {
     if (protocol === 'ikev2' && this.platform === 'linux') throw new CliError('UNSUPPORTED_PROTOCOL', 'IKEv2 is only available on Windows and macOS.');
   }
 }

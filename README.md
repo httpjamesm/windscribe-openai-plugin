@@ -4,11 +4,37 @@ Windscribe 0.3.2 updates the plugin's privacy policy URL to `https://windscribe.
 
 ## Runtime
 
-Users need Node.js 22+ on PATH, Windscribe with its modern CLI, and a local MCP-capable desktop host. All JavaScript dependencies are bundled; users do not install npm packages. Windscribe credentials remain in Windscribe. The server communicates over stdio with no listening network port or hosted backend.
+Both builds require Windscribe with its modern CLI and a local MCP-capable desktop host. The portable ZIP requires Node.js 22+ on PATH. The standalone ZIP embeds Bun and requires no runtime installation. All JavaScript dependencies are bundled; users do not install npm packages. Windscribe credentials remain in Windscribe. The server communicates over stdio with no listening network port or hosted backend.
 
 The host must launch the server on the intended computer in the signed-in user's session. Windows sandbox restrictions may block communication with the running Windscribe app. The server does not elevate itself. Host tool permissions govern approval of network and firewall changes.
 
 See [packaged runtime documentation](plugins/windscribe/README.md) for timeouts, locking, data handling, configuration, and platform limitations.
+
+## ChatGPT desktop
+
+Windscribe requires a local stdio MCP server. Local Codex has been verified on macOS. In a ChatGPT desktop Work test, the plugin mention resolved but the thread reported no Windscribe controls. ChatGPT Chat and Work support remains unverified.
+
+To test a host, mention `@Windscribe` in a new thread and request status. Confirm that the activity shows a Windscribe `get_status` call. The standalone macOS fallback reads status from the running app via its user-owned local socket. All other macOS fallback commands are blocked because starting the CLI from Work can launch a second Windscribe process that aborts during AppKit initialization. On Windows and Linux, if the tools are absent, the standalone skill can also request permission to run the bundled executable on the same computer. Check for a structured result from `--call get_status` to verify that path separately. A plugin directory lookup, a local shell command, or a successful server handshake elsewhere does not establish tool availability in that thread. If the tool is missing, record the app version, thread execution mode and time for support. Keep VPN settings unchanged during diagnosis.
+
+OpenAI limits [desktop-only plugins](https://developers.openai.com/plugins/deploy/desktop-only) to local threads. [Work Cloud with local computer access](https://learn.chatgpt.com/docs/extend/mcp) can have different MCP transport availability. Packaging the server with Bun removes the runtime prerequisite but cannot change the host's tool availability.
+
+## Standalone desktop build with Bun
+
+Use Python 3.9+ and Bun 1.4.4 on the target OS and architecture. The following example builds and tests the Apple Silicon package from the repository root. The smoke test contacts the installed Windscribe app and performs read-only checks.
+
+```fish
+cd server
+bun install --frozen-lockfile --ignore-scripts
+bun test
+cd ..
+python3 build.py --standalone
+unzip dist/windscribe-0.3.2-bun-darwin-arm64.zip -d dist/bun-native
+bun server/scripts/smoke.mjs dist/bun-native/server/dist/windscribe-mcp
+```
+
+The build runs strict TypeScript checks before compilation. The compiler reads `server/src/index.ts` directly. Both packaged MCP manifests launch the executable. The source checkout and portable submission draft keep their Node configuration. Keep bun.lock and package-lock.json in sync when changing dependencies. When updating Bun, refresh [the runtime license](https://github.com/oven-sh/bun/blob/bun-v1.4.4/LICENSE.md) and version check in build.py together.
+
+The macOS build uses an ad hoc signature for local testing. Before public distribution, review Bun's JavaScriptCore redistribution and relinking requirements, sign with Developer ID, notarize, regenerate the archive and checksum, and verify a clean desktop install including executable permissions. Windows and Linux standalone builds need separate validation. Confirm native package acceptance and platform targeting with OpenAI during [local MCP allowlisting](https://developers.openai.com/plugins/deploy/desktop-only).
 
 ## Project layout
 
@@ -21,11 +47,11 @@ See [packaged runtime documentation](plugins/windscribe/README.md) for timeouts,
 - `.agents/plugins/marketplace.json`: existing `windscribe-dev` development catalog.
 - `dist/windscribe-0.3.2.zip`: release ZIP, with SHA256 sidecar.
 
-Development dependencies stay outside the installable plugin folder. The release contains 12 explicitly selected files, including the project MIT license and bundled dependency license notices. No source test fixtures, account data, npm cache, or node_modules directory is shipped.
+Development dependencies stay outside the installable plugin folder. The portable release contains 12 explicitly selected files, including the project MIT license and bundled dependency license notices. No source test fixtures, account data, npm cache, or node_modules directory is shipped.
 
 ## Build and test
 
-From this project directory, with Node.js 22+ and Python 3.9+ installed, use PowerShell:
+From this project directory, with Node.js 22.18+ (for TypeScript tests) and Python 3.9+ installed, use PowerShell:
 
 ```powershell
 npm.cmd --prefix server ci --ignore-scripts --no-fund

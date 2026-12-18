@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { WindscribeService, parseStatus, resultSchema } from '../src/service.mjs';
-import { SerialExecutor, CliError } from '../src/cli.mjs';
-import { parseIp, parseCliInfo } from '../src/features.mjs';
+import { WindscribeService, parseStatus, resultSchema } from '../src/service.ts';
+import { SerialExecutor, CliError } from '../src/cli.ts';
+import { parseIp, parseCliInfo } from '../src/features.ts';
 
 const idle = 'Internet connectivity: available\nLogin state: Logged in\nFirewall state: On\nConnect state: Disconnected\nPublic IP: 192.0.2.10\nData usage: 1.2 GiB / Unlimited';
 const connected = idle.replace('Disconnected', 'Connected: Toronto').replace('Public IP', 'VPN IP');
